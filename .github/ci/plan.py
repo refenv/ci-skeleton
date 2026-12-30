@@ -51,6 +51,26 @@ def passed_on(repo: str, group: str, tree: str) -> bool:
     return int(found or 0) > 0
 
 
+def queued(head_ref: str) -> str:
+    """The number of the pull request whose merge queue entry head_ref is, or ''"""
+
+    match = QUEUE_REF.match(head_ref)
+    return match.group(1) if match else ""
+
+
+def selected(event: str, release: bool, have: set[str]) -> set[str]:
+    """The groups that a run on event selects, before any is skipped as passed
+
+    have is the labels of the pull request, and release whether it releases.
+    """
+
+    if release or event not in ("pull_request", "merge_group"):
+        return set(GROUPS)
+    if event == "pull_request" and "gate:now" not in have:
+        return {"fast"}
+    return {"fast"} | {group for group in LONG if f"gate:{group}" in have}
+
+
 def main() -> int:
     env = os.environ
     repo, event = env["REPO"], env["EVENT"]
@@ -60,28 +80,21 @@ def main() -> int:
         pr = env["PR"]
         release = bool(env.get("VERSION"))
     elif event == "merge_group":
-        match = QUEUE_REF.match(env["HEAD_REF"])
-        if not match:
+        pr = queued(env["HEAD_REF"])
+        if not pr:
             print(f"::error::cannot read the pull request from {env['HEAD_REF']!r}")
             return 1
-        pr = match.group(1)
         subject = run("git", "log", "-1", "--format=%s").strip()
         release = subject.startswith("ver: bump to v")
     else:
         pr, release = "", False
 
     have = labels(repo, pr) if pr else set()
-    gated = {group for group in LONG if f"gate:{group}" in have}
-    if release or event not in ("pull_request", "merge_group"):
-        selected = set(GROUPS)
-    elif event == "pull_request" and "gate:now" not in have:
-        selected = {"fast"}
-    else:
-        selected = {"fast"} | gated
+    chosen = selected(event, release, have)
 
     runs = {}
     for group in GROUPS:
-        if group not in selected:
+        if group not in chosen:
             runs[group] = False
             why = "not selected"
         elif event == "merge_group" and passed_on(repo, group, tree):
