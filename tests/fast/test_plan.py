@@ -1,10 +1,12 @@
 """The groups of jobs that .github/ci/plan.py selects"""
 
 import importlib.util
+import subprocess
 from pathlib import Path
 
 import pytest
 
+SHA = "08102536ed1e8114db6623c551e5973a890ef520"
 PLAN = Path(__file__).parents[2] / ".github" / "ci" / "plan.py"
 spec = importlib.util.spec_from_file_location("plan", PLAN)
 plan = importlib.util.module_from_spec(spec)
@@ -23,6 +25,8 @@ spec.loader.exec_module(plan)
         ("merge_group", False, {"gate:long"}, {"fast", "long"}),
         ("merge_group", True, set(), {"fast", "long"}),
         ("workflow_dispatch", False, set(), {"fast", "long"}),
+        ("pull_request", False, None, {"fast", "long"}),
+        ("merge_group", False, None, {"fast", "long"}),
     ],
 )
 def test_the_groups_a_run_selects(event, release, labels, groups):
@@ -32,11 +36,22 @@ def test_the_groups_a_run_selects(event, release, labels, groups):
 @pytest.mark.parametrize(
     "head_ref, pr",
     [
-        ("refs/heads/gh-readonly-queue/main/pr-12-0123abcd", "12"),
-        ("gh-readonly-queue/main/pr-7-89ef", "7"),
+        (f"refs/heads/gh-readonly-queue/main/pr-12-{SHA}", "12"),
+        (f"gh-readonly-queue/main/pr-7-{SHA}", "7"),
+        (f"refs/heads/gh-readonly-queue/release/1.x/pr-3-{SHA}", "3"),
         ("refs/heads/main", ""),
-        ("refs/heads/gh-readonly-queue/main/pr-x-0123", ""),
+        (f"refs/heads/gh-readonly-queue/main/pr-x-{SHA}", ""),
+        ("refs/heads/gh-readonly-queue/main/pr-4-0123abcd", ""),
     ],
 )
 def test_the_pull_request_of_a_queue_entry(head_ref, pr):
     assert plan.queued(head_ref) == pr
+
+
+def test_a_failed_lookup_of_a_passed_group_runs_the_group(monkeypatch):
+    def unanswered(*cmd):
+        raise subprocess.CalledProcessError(1, cmd, stderr="HTTP 502")
+
+    monkeypatch.setattr(plan, "run", unanswered)
+
+    assert plan.passed("refenv/ci-skeleton", "fast", "0" * 40) is False

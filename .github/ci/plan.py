@@ -17,6 +17,12 @@ pull request's head, so the tree that each run records is that of the commit
 it checked out. The labels are read from the API rather than from the event,
 so that re-running a run picks up a label changed since.
 
+The lookups decide only what to skip. When the labels or a passed artifact
+cannot be read, as when the API answers with an error, or the pull request
+cannot be read from the queue's branch name, every group that could be needed
+runs, with a warning, rather than failing the run: a failed 'plan' would fail
+'ci-result' and take the pull request out of the merge queue.
+
 Writes, to $GITHUB_OUTPUT, 'tree', 'release', 'flake', and 'run-<group>' as
 'true' or 'false' for each group.
 """
@@ -29,7 +35,7 @@ import sys
 
 GROUPS = ["fast", "long"]
 LONG = [group for group in GROUPS if group != "fast"]
-QUEUE_REF = re.compile(r"^(?:refs/heads/)?gh-readonly-queue/[^/]+/pr-(\d+)-[0-9a-f]+$")
+QUEUE_REF = re.compile(r"^(?:refs/heads/)?gh-readonly-queue/.+/pr-(\d+)-[0-9a-f]{40}$")
 
 
 def run(*cmd: str) -> str:
@@ -58,17 +64,33 @@ def queued(head_ref: str) -> str:
     return match.group(1) if match else ""
 
 
-def selected(event: str, release: bool, have: set[str]) -> set[str]:
+def selected(event: str, release: bool, have: set[str] | None) -> set[str]:
     """The groups that a run on event selects, before any is skipped as passed
 
-    have is the labels of the pull request, and release whether it releases.
+    have is the labels of the pull request, or None when they could not be
+    read, which selects every group; release is whether the last commit is a
+    version bump.
     """
 
-    if release or event not in ("pull_request", "merge_group"):
+    if have is None or release or event not in ("pull_request", "merge_group"):
         return set(GROUPS)
     if event == "pull_request" and "gate:now" not in have:
         return {"fast"}
     return {"fast"} | {group for group in LONG if f"gate:{group}" in have}
+
+
+def warn(message: str) -> None:
+    print(f"::warning title=Running every group::{message}")
+
+
+def passed(repo: str, group: str, tree: str) -> bool:
+    """Whether group passed on tree, or False when the API does not answer"""
+
+    try:
+        return passed_on(repo, group, tree)
+    except (subprocess.CalledProcessError, ValueError) as error:
+        warn(f"cannot look up whether {group} passed: {error}")
+        return False
 
 
 def main() -> int:
@@ -82,14 +104,21 @@ def main() -> int:
     elif event == "merge_group":
         pr = queued(env["HEAD_REF"])
         if not pr:
-            print(f"::error::cannot read the pull request from {env['HEAD_REF']!r}")
-            return 1
+            warn(f"cannot read the pull request from {env['HEAD_REF']!r}")
         subject = run("git", "log", "-1", "--format=%s").strip()
         release = subject.startswith("ver: bump to v")
     else:
         pr, release = "", False
 
-    have = labels(repo, pr) if pr else set()
+    have: set[str] | None = set()
+    if pr:
+        try:
+            have = labels(repo, pr)
+        except subprocess.CalledProcessError as error:
+            warn(f"cannot read the labels of #{pr}: {error.stderr.strip()}")
+            have = None
+    elif event == "merge_group":
+        have = None
     chosen = selected(event, release, have)
 
     runs = {}
@@ -97,7 +126,7 @@ def main() -> int:
         if group not in chosen:
             runs[group] = False
             why = "not selected"
-        elif event == "merge_group" and passed_on(repo, group, tree):
+        elif event == "merge_group" and passed(repo, group, tree):
             runs[group] = False
             why = f"passed on tree {tree[:12]} already"
         else:
@@ -108,7 +137,7 @@ def main() -> int:
     outputs = {
         "tree": tree,
         "release": str(release).lower(),
-        "flake": str("flake" in have).lower(),
+        "flake": str("flake" in (have or set())).lower(),
         **{f"run-{group}": str(ran).lower() for group, ran in runs.items()},
     }
     with open(env.get("GITHUB_OUTPUT", os.devnull), "a") as out:
