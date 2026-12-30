@@ -1,0 +1,169 @@
+---
+name: verify
+
+# A pull request runs the fast jobs. The long jobs run in the merge queue, on
+# the commit that becomes main, so each runs once per change; the label
+# 'gate:now' runs them on the pull request as well, for a change that needs
+# their results early. A pull request whose last commit is
+# 'ver: bump to v<version>' runs every job, since the release takes its assets
+# from that run. In the merge queue, a group of jobs that passed on the same
+# tree in an earlier run is skipped. See .github/ci/plan.py.
+#
+# Changing a label starts no run: a run on 'labeled' would post a 'ci-result'
+# for the same commit and could replace a failed one. Push, or re-run, after
+# changing a label.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      tree: ${{ steps.plan.outputs.tree }}
+      release: ${{ steps.plan.outputs.release }}
+      flake: ${{ steps.plan.outputs.flake }}
+      run-fast: ${{ steps.plan.outputs.run-fast }}
+      run-long: ${{ steps.plan.outputs.run-long }}
+
+    steps:
+    - name: Grab the commit this run tests
+      uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+
+    - name: Check whether the pull request releases a version
+      id: ready
+      if: github.event_name == 'pull_request'
+      uses: refenv/gha-project-auto-release/ready@v1
+      with:
+        version-file: pyproject.toml
+        version-pattern: '^version = "([^"]+)"$'
+
+    - name: Decide which groups of jobs run
+      id: plan
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        EVENT: ${{ github.event_name }}
+        PR: ${{ github.event.pull_request.number }}
+        HEAD_REF: ${{ github.event.merge_group.head_ref }}
+        VERSION: ${{ steps.ready.outputs.version }}
+      run: python3 .github/ci/plan.py
+
+  fast:
+    needs: plan
+    if: needs.plan.outputs.run-fast == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONPATH: src
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Check the workflows
+      uses: docker://rhysd/actionlint:1.7.12
+      with:
+        args: -color
+
+    - name: Check the Python
+      run: |
+        pipx run ruff==0.15.20 check .
+        pipx run ruff==0.15.20 format --check .
+
+    - name: Check REUSE compliance
+      uses: fsfe/reuse-action@v6
+
+    - name: Install pytest and build
+      run: |
+        python3 -m venv /tmp/venv
+        /tmp/venv/bin/pip install -q pytest build
+        echo /tmp/venv/bin >> "$GITHUB_PATH"
+
+    - name: Run the fast tests
+      run: .github/ci/pytest-retry.sh tests/fast
+
+    - name: Build the source distribution and the wheel
+      run: python3 -m build --outdir dist
+
+    - name: Upload the distributions, which a release attaches
+      uses: actions/upload-artifact@v6.0.0
+      with:
+        name: dist
+        path: dist/
+        overwrite: true
+
+    - name: Record that the group passed on this tree
+      run: echo "${{ github.run_id }}" > passed
+
+    - uses: actions/upload-artifact@v6.0.0
+      with:
+        name: passed-fast-${{ needs.plan.outputs.tree }}
+        path: passed
+        retention-days: 30
+        overwrite: true
+
+  long:
+    needs: plan
+    if: needs.plan.outputs.run-long == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONPATH: src
+      CI_SKELETON_LONG_SECONDS: '120'
+      CI_SKELETON_FLAKE: ${{ needs.plan.outputs.flake == 'true' && '1' || '0' }}
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Install pytest
+      run: |
+        python3 -m venv /tmp/venv
+        /tmp/venv/bin/pip install -q pytest
+        echo /tmp/venv/bin >> "$GITHUB_PATH"
+
+    - name: Run the long tests
+      run: .github/ci/pytest-retry.sh tests/long
+
+    - name: Record that the group passed on this tree
+      run: echo "${{ github.run_id }}" > passed
+
+    - uses: actions/upload-artifact@v6.0.0
+      with:
+        name: passed-long-${{ needs.plan.outputs.tree }}
+        path: passed
+        retention-days: 30
+        overwrite: true
+
+  # The one check that main's ruleset requires, in the merge queue as on the
+  # pull request
+  ci-result:
+    needs: [plan, fast, long]
+    if: always() && github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        sparse-checkout: .github/ci/verdict.py
+        sparse-checkout-cone-mode: false
+
+    - name: Check the results of the jobs
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+      run: python3 .github/ci/verdict.py <<< "$NEEDS"

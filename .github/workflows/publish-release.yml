@@ -1,0 +1,69 @@
+---
+name: publish-release
+
+# A push to main whose head commit is 'ver: bump to vX.Y.Z' tags main and
+# creates the GitHub Release, with the distributions that the 'verify' run of
+# the merged pull request built. That run ran every job, as it releases, so
+# neither main nor the tag runs the verification again. Any other push does
+# nothing here. Nothing is uploaded to PyPI, as an upload cannot be undone; a
+# maintainer uploads by hand after the release.
+#
+# The check action releases only when the pull request's head has the tree
+# that main now has. The ready action fails a release pull request that is
+# behind main, but main can move while the pull request waits in the merge
+# queue; the release then fails, with nothing tagged.
+on:
+  push:
+    branches: [main]
+
+# Queued, never cancelled: a release cut off halfway could leave a tag without
+# its release
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    if: "startsWith(github.event.head_commit.message, 'ver: bump to v')"
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+
+    steps:
+    - uses: actions/checkout@v6
+
+    - name: Find the 'verify' run of the merged pull request on this tree
+      id: check
+      uses: refenv/gha-project-auto-release/check@v1
+      with:
+        version-file: pyproject.toml
+        version-pattern: '^version = "([^"]+)"$'
+        workflows: verify.yml
+        jobs: |
+          verify.yml: ci-result
+          verify.yml: fast
+          verify.yml: long
+
+    - name: Collect the distributions from the pull request's run
+      env:
+        RUN: ${{ fromJSON(steps.check.outputs.runs || '{}')['verify.yml'] }}
+      run: |
+        gh run download "$RUN" --repo "$REPO" --name dist --dir assets
+        (cd assets && for file in *; do sha256sum "$file" > "$file.sha256sum"; done)
+        ls -l assets
+
+    - name: Tag and create the release
+      uses: refenv/gha-project-auto-release/release@v1
+      with:
+        version: ${{ steps.check.outputs.version }}
+        notes-file: ${{ steps.check.outputs.notes-file }}
+        assets: assets/*
