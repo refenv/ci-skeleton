@@ -70,7 +70,9 @@ and queued again.
 
 ## Settings
 
-The repository allows rebase merges only. A ruleset on main requires:
+The repository allows rebase merges only, and allows auto-merge: `gh pr merge`
+adds a pull request to the merge queue only when auto-merge is allowed, and
+fails otherwise. A ruleset on main requires:
 
 * the merge queue, merging by rebase, with one entry built and merged at a
   time;
