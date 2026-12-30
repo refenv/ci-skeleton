@@ -55,3 +55,22 @@ def test_a_failed_lookup_of_a_passed_group_runs_the_group(monkeypatch):
     monkeypatch.setattr(plan, "run", unanswered)
 
     assert plan.passed("refenv/ci-skeleton", "fast", "0" * 40) is False
+
+
+def test_a_release_whose_tree_no_pull_request_run_passed_is_refused(monkeypatch):
+    asked = []
+
+    def artifacts(*cmd):
+        asked.append(cmd)
+        return "1" if "passed-fast-" in cmd[2] else "0"
+
+    monkeypatch.setattr(plan, "run", artifacts)
+
+    assert plan.release_tested("refenv/ci-skeleton", "0" * 40) == ["long"]
+    assert all("gh-readonly-queue/" in cmd[-1] for cmd in asked)
+
+
+def test_a_release_whose_tree_a_pull_request_run_passed_is_accepted(monkeypatch):
+    monkeypatch.setattr(plan, "run", lambda *cmd: "1")
+
+    assert plan.release_tested("refenv/ci-skeleton", "0" * 40) == []

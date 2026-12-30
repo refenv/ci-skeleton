@@ -61,11 +61,12 @@ When the bump reaches main, `publish-release.yml` finds that run with the
 sums to a new GitHub Release, and tags it. Nothing is uploaded to PyPI; a
 maintainer does that by hand after the release.
 
-The `check` action releases only when the pull request's head has the tree
-main now has. When main moves while the release pull request waits in the
-queue, the queue runs every job on the new tree, and the release then fails
-with nothing tagged, since the run on main's commit is not one the action
-accepts yet.
+The `check` action releases only from a run of the pull request that tested
+the tree main now has, and `publish-release.yml` checks that the run it picks
+uploaded `passed-<group>-<tree>` for main's tree and every group. When main
+moves while the release pull request waits in the queue, `plan.py` fails the
+queue's run, the queue removes the pull request, and the branch is updated
+and queued again.
 
 ## Settings
 
