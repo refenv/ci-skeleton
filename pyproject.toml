@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ci-skeleton"
-version = "0.1.0"
+version = "0.2.0"
 description = "A project with nothing in it but the CI flow it demonstrates"
 license = "BSD-3-Clause"
 requires-python = ">=3.10"
