@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+`plan.py` selects every group when a lookup fails, and fails the merge
+queue's run of a release pull request whose tree no pull request run tested.
+`pytest-retry.sh` retries only the tests that failed in the current job.
+
 ## 0.2.0
 
 Unit tests of the verdict of `ci-result` and of the groups of jobs that
