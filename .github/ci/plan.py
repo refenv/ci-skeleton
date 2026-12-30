@@ -23,6 +23,11 @@ cannot be read from the queue's branch name, every group that could be needed
 runs, with a warning, rather than failing the run: a failed 'plan' would fail
 'ci-result' and take the pull request out of the merge queue.
 
+The exception is a release pull request in the merge queue: unless a run of a
+pull request passed every group on the queue's tree, the plan fails, as the
+release would fail after the merge (see release_tested()). An API error then
+fails the plan too.
+
 Writes, to $GITHUB_OUTPUT, 'tree', 'release', 'flake', and 'run-<group>' as
 'true' or 'false' for each group.
 """
@@ -48,13 +53,34 @@ def labels(repo: str, pr: str) -> set[str]:
     )
 
 
-def passed_on(repo: str, group: str, tree: str) -> bool:
+def passed_on(repo: str, group: str, tree: str, pull_request: bool = False) -> bool:
+    """Whether a run uploaded passed-<group>-<tree>; with pull_request, a run of
+    a pull request rather than of the merge queue"""
+
     name = f"passed-{group}-{tree}"
+    keep = "(.expired | not)"
+    if pull_request:
+        keep += (
+            ' and (.workflow_run.head_branch | startswith("gh-readonly-queue/") | not)'
+        )
     found = run(
         "gh", "api", f"repos/{repo}/actions/artifacts?name={name}&per_page=100",
-        "--jq", "[.artifacts[] | select(.expired | not)] | length",
+        "--jq", f"[.artifacts[] | select({keep})] | length",
     )  # fmt: skip
     return int(found or 0) > 0
+
+
+def release_tested(repo: str, tree: str) -> list[str]:
+    """The groups that no pull request run passed on tree
+
+    check@v1 of gha-project-auto-release releases only from a pull_request run
+    that tested main's tree with every job. A release pull request that main
+    moved past after its last run would pass the queue, which runs every job,
+    and then reach main untagged. Any group in the result fails the plan, so
+    that the queue removes the pull request and its branch gets updated.
+    """
+
+    return [group for group in GROUPS if not passed_on(repo, group, tree, True)]
 
 
 def queued(head_ref: str) -> str:
@@ -107,6 +133,15 @@ def main() -> int:
             warn(f"cannot read the pull request from {env['HEAD_REF']!r}")
         subject = run("git", "log", "-1", "--format=%s").strip()
         release = subject.startswith("ver: bump to v")
+        if release:
+            untested = release_tested(repo, tree)
+            if untested:
+                print(
+                    f"::error::no run of the release pull request passed"
+                    f" {', '.join(untested)} on tree {tree[:12]}; update its branch"
+                    " so that its run tests the tree main gets"
+                )
+                return 1
     else:
         pr, release = "", False
 

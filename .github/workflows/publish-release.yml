@@ -10,8 +10,9 @@ name: publish-release
 #
 # The check action releases only when the pull request's head has the tree
 # that main now has. The ready action fails a release pull request that is
-# behind main, but main can move while the pull request waits in the merge
-# queue; the release then fails, with nothing tagged.
+# behind main, and plan.py fails its merge queue run when main moved past it
+# after its last run, so the queue removes the pull request rather than
+# merging a bump that this workflow cannot release.
 on:
   push:
     branches: [main]
@@ -52,6 +53,24 @@ jobs:
           verify.yml: ci-result
           verify.yml: fast
           verify.yml: long
+
+    # check@v1 picks the latest successful run on the pull request's head; a
+    # run of another pull request with the same head, against another base,
+    # tested another tree
+    - name: Check that the run tested main's tree with every group
+      env:
+        RUN: ${{ fromJSON(steps.check.outputs.runs || '{}')['verify.yml'] }}
+      run: |
+        tree=$(git rev-parse 'HEAD^{tree}')
+        names=$(gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts" --jq '.artifacts[].name')
+        status=0
+        for group in fast long; do
+          if ! grep -qx "passed-$group-$tree" <<< "$names"; then
+            echo "::error::run $RUN did not pass $group on main's tree $tree"
+            status=1
+          fi
+        done
+        exit $status
 
     - name: Collect the distributions from the pull request's run
       env:
