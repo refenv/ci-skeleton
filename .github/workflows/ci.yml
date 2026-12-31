@@ -31,7 +31,6 @@ jobs:
     outputs:
       run: ${{ steps.plan.outputs.run }}
       tree: ${{ steps.plan.outputs.tree }}
-      labels: ${{ steps.plan.outputs.labels }}
     steps:
     - uses: actions/checkout@v6
     - id: plan
@@ -97,6 +96,8 @@ jobs:
       env:
         SECONDS_TO_TAKE: '5'
 
+  # Fails on purpose in the first attempt of a merge queue run, so that every pull
+  # request that selects this gate also tests the second attempt
   long:
     needs: plan
     if: fromJSON(needs.plan.outputs.run).long
@@ -106,7 +107,7 @@ jobs:
     - run: pipx run pytest tests/gates
       env:
         SECONDS_TO_TAKE: '120'
-        FLAKE: ${{ contains(fromJSON(needs.plan.outputs.labels), 'flake') }}
+        FAIL_FIRST_ATTEMPT: ${{ github.event_name == 'merge_group' }}
 
   # A gate of several jobs
   expensive:

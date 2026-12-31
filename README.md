@@ -227,5 +227,5 @@ repository tests them on itself, with an example Python project. The jobs of its
 gates only wait for some seconds. The gate `expensive` has several jobs. The gate
 `rare` is only selected by hand.
 
-Add the label `flake` to make the gate `long` fail the first time and pass the second
-time.
+The gate `long` always fails its first attempt in the merge queue and passes the second.
+This tests that failed jobs run again. The failure is intended.
