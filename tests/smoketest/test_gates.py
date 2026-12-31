@@ -399,6 +399,16 @@ def test_the_comment_is_updated_rather_than_added(github, act):
     assert "| smoketest (always runs) | success |" in github.sent[0][1]
 
 
+def test_a_run_that_a_newer_run_replaced_does_not_update_the_comment(github, act):
+    github.jobs(plan="success", rdma="cancelled", ci_result="failure")
+    github.answers[f"{REPO}/actions/workflows/ci.yml/runs"] = {
+        "workflow_runs": [github.run(id=6)]
+    }
+    replaced = github.run(conclusion="cancelled")
+    assert act("respond", "workflow_run", {"workflow_run": replaced})[0] == 0
+    assert github.sent == []
+
+
 def test_a_changed_label_updates_the_run_that_the_comment_shows(github, act):
     github.jobs(plan="success", rdma="skipped", ci_result="success")
     github.comment("<!-- gates run=5 attempt=1 -->\nold", "github-actions[bot]")

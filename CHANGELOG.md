@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+A run that a newer run of the same commit replaced no longer updates the comment on
+the pull request.
+
 ## 1.0.0
 
 The actions `plan`, `verdict` and `respond` replace the scripts that projects
