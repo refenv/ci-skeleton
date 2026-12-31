@@ -1,0 +1,31 @@
+name: Gates, plan
+description: Decide which gates this run of the workflow 'ci' runs
+
+inputs:
+  token:
+    description: The token for the GitHub API
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  run:
+    description: A JSON object with true or false for each gate
+    value: ${{ steps.plan.outputs.run }}
+  tree:
+    description: The git tree that this run tests
+    value: ${{ steps.plan.outputs.tree }}
+  release:
+    description: Whether the last commit is a version bump, 'true' or 'false'
+    value: ${{ steps.plan.outputs.release }}
+  labels:
+    description: A JSON list of the labels of the pull request
+    value: ${{ steps.plan.outputs.labels }}
+
+runs:
+  using: composite
+  steps:
+  - id: plan
+    shell: bash
+    env:
+      GH_TOKEN: ${{ inputs.token }}
+    run: python3 "$GITHUB_ACTION_PATH/../gates.py" plan

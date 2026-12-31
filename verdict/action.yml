@@ -1,0 +1,32 @@
+name: Gates, verdict
+description: >-
+  Fail unless the selected gates and every other job succeeded, and record
+  which gates passed
+
+inputs:
+  needs:
+    description: The needs context of the job, as toJSON(needs)
+    required: true
+  token:
+    description: The token for the GitHub API
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+  - id: verdict
+    shell: bash
+    env:
+      GH_TOKEN: ${{ inputs.token }}
+      NEEDS: ${{ inputs.needs }}
+    run: python3 "$GITHUB_ACTION_PATH/../gates.py" verdict
+
+  # The merge queue skips a gate that has passed on the same tree
+  - if: always() && steps.verdict.outputs.tree
+    uses: actions/upload-artifact@v6.0.0
+    with:
+      name: passed-${{ steps.verdict.outputs.tree }}
+      path: ${{ runner.temp }}/passed.json
+      retention-days: 30
+      overwrite: true

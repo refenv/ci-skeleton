@@ -1,0 +1,151 @@
+---
+name: ci
+
+# A pull request runs the job 'smoketest'. The gates run in the merge queue, or on
+# the pull request when somebody comments '/gates:now'. See the README.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      tree: ${{ steps.plan.outputs.tree }}
+      labels: ${{ steps.plan.outputs.labels }}
+    steps:
+    - uses: actions/checkout@v6
+    - id: plan
+      uses: ./plan
+
+  smoketest:
+    needs: plan
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONPATH: src
+
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+
+    - name: Check the version bump of a release pull request
+      if: github.event_name == 'pull_request'
+      uses: refenv/gha-project-auto-release/ready@v1
+      with:
+        version-file: pyproject.toml
+        version-pattern: '^version = "([^"]+)"$'
+
+    - name: Check the workflows
+      uses: docker://rhysd/actionlint:1.7.12
+      with:
+        args: -color
+
+    - name: Check the Python
+      run: |
+        pipx run ruff==0.15.20 check .
+        pipx run ruff==0.15.20 format --check .
+
+    - name: Check REUSE compliance
+      uses: fsfe/reuse-action@v6
+
+    - name: Install pytest and build
+      run: |
+        python3 -m venv /tmp/venv
+        /tmp/venv/bin/pip install -q pytest build pyyaml
+        echo /tmp/venv/bin >> "$GITHUB_PATH"
+
+    - name: Run the smoketest
+      run: pytest tests/smoketest
+
+    - name: Build the source distribution and the wheel
+      run: python3 -m build --outdir dist
+
+    - name: Upload the distributions, which a release attaches
+      uses: actions/upload-artifact@v6.0.0
+      with:
+        name: dist
+        path: dist/
+        overwrite: true
+
+  short:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run).short
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v6
+    - run: pipx run pytest tests/gates
+      env:
+        SECONDS_TO_TAKE: '5'
+
+  long:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run).long
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v6
+    - run: pipx run pytest tests/gates
+      env:
+        SECONDS_TO_TAKE: '120'
+        FLAKE: ${{ contains(fromJSON(needs.plan.outputs.labels), 'flake') }}
+
+  # A gate of several jobs
+  expensive:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run).expensive
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        machine: [intel, amd, arm]
+    steps:
+    - uses: actions/checkout@v6
+    - run: pipx run pytest tests/gates
+      env:
+        SECONDS_TO_TAKE: '10'
+
+  rare:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run).rare
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v6
+    - run: pipx run pytest tests/gates
+      env:
+        SECONDS_TO_TAKE: '5'
+
+  # In the merge queue the action sets 'ci-result' as a status, which stays
+  # pending while a failed gate runs again, so the job has another name there
+  ci-result:
+    name: ${{ github.event_name == 'merge_group' && 'verdict' || 'ci-result' }}
+    needs: [plan, smoketest, short, long, expensive, rare]
+    if: always() && github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+    - uses: actions/checkout@v6
+    - uses: ./verdict
+      with:
+        needs: ${{ toJSON(needs) }}

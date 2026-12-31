@@ -1,0 +1,12 @@
+# The gates of this project, and the files that select each one
+short:
+  - 'src/**'
+  - 'tests/gates/**'
+long:
+  - 'gates.py'
+  - '*/action.yml'
+  - '.github/**'
+expensive:
+  - 'pyproject.toml'
+# Only people select this one
+rare: []

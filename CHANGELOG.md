@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+The actions `plan`, `verdict` and `respond` replace the scripts that projects
+copied. A project lists its gates in `.github/gates.yml`, and copies one workflow
+file. Gate labels are set when a pull request leaves draft, `/gates:now` runs the
+selected gates on the pull request, and a comment shows the result of each gate.
+A failed merge queue run is run once more before the pull request leaves the
+queue.
+
 ## 0.2.1
 
 `plan.py` selects every group when a lookup fails, and fails the merge
