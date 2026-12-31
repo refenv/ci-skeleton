@@ -505,6 +505,16 @@ def label(repo: str, pr: str) -> None:
         print(f"added gate:{gate}")
 
 
+def newest_run(repo: str, sha: str) -> dict:
+    """The newest 'ci' run of a commit that is the head of a pull request"""
+
+    query = f"head_sha={sha}&event=pull_request&per_page=1"
+    runs = get(f"repos/{repo}/actions/workflows/ci.yml/runs?{query}")
+    if not runs["workflow_runs"]:
+        raise Refused(f"no 'ci' run of {sha}")
+    return runs["workflow_runs"][0]
+
+
 def command(repo: str, issue: dict, comment: dict, pause: float = 5) -> None:
     """Carry out '/gates:now': run the 'ci' run of the pull request's head again
 
@@ -517,12 +527,7 @@ def command(repo: str, issue: dict, comment: dict, pause: float = 5) -> None:
     pull = get(f"repos/{repo}/pulls/{issue['number']}")
     if pull["draft"] or pull["state"] != "open":
         raise Refused("the pull request is a draft or closed")
-    sha = pull["head"]["sha"]
-    query = f"head_sha={sha}&event=pull_request&per_page=1"
-    runs = get(f"repos/{repo}/actions/workflows/ci.yml/runs?{query}")
-    if not runs["workflow_runs"]:
-        raise Refused(f"no 'ci' run of {sha}")
-    newest = runs["workflow_runs"][0]
+    newest = newest_run(repo, pull["head"]["sha"])
     path = f"repos/{repo}/actions/runs/{newest['id']}"
     if newest["status"] != "completed":
         send("POST", f"{path}/cancel")
@@ -584,6 +589,9 @@ def respond() -> None:
         if run["event"] == "merge_group":
             retry(repo, run)
         elif run["event"] == "pull_request":
+            if newest_run(repo, run["head_sha"])["id"] != run["id"]:
+                print("a newer run of the same commit replaced this one")
+                return
             report(repo, str(run["id"]), run["run_attempt"])
 
 
