@@ -70,6 +70,10 @@ rare: []
 
 Create a label `gate:<name>` for each gate.
 
+The automatic labels follow the `.github/gates.yml` on main. If a pull request adds a
+gate, add the label of the new gate to that pull request by hand. Otherwise the merge
+queue does not run the new gate before the merge.
+
 ### 2. Copy this file to `.github/workflows/gates.yml`
 
 Do not change it. It requires that your tests are in `.github/workflows/ci.yml`,
@@ -170,12 +174,19 @@ Rules for your own jobs:
   give it a `name`.
 * If a gate needs several jobs, use a matrix or call another workflow.
 * A job that is not a gate always runs, and must succeed.
-* List all jobs in `needs` of `ci-result`.
+* List all jobs in `needs` of `ci-result`. Leave out only a job that must not block a
+  merge, such as an upload to an external service.
 
 Copy the `name` of `ci-result` exactly. The merge queue waits for a result named
 `ci-result`. In the queue, the action `verdict` reports that result, and waits for
 the second attempt before it reports a failure. The job must therefore have another
 name there.
+
+The files `gates.yml` and `ci.yml` can be added in one pull request, but GitHub runs
+the workflow `gates` only after `gates.yml` is on main. On that first pull request, add
+the gate labels by hand. If a job fails in the merge queue, open the run in the Actions
+tab and select "Re-run failed jobs" yourself. Otherwise the pull request waits in the
+queue until the status check timeout.
 
 ### 4. Change the settings of the repository
 
@@ -198,6 +209,11 @@ this. Gate labels and `/gates:now` cannot change code or approve it.
 | Status check timeout of the merge queue | Rules, ruleset on main | longer than two runs of the slowest gate |
 | Allow auto-merge, allow rebase merging | General | on |
 | Event policy that allows `pull_request_target` | Actions, Policies | active, for `.github/workflows/gates.yml` only |
+
+GitHub does not let authors approve their own pull requests. If a repository has only one
+person who can approve, set the required approvals to 0 and turn off the review from
+code owners. A contributor without write access still cannot merge anything, but
+nothing then stops people with write access from merging code that nobody else has read.
 
 A pull request can change the workflows that test it. Changes in `.github/` should
 therefore be reviewed by a code owner.

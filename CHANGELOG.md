@@ -3,7 +3,9 @@
 ## Unreleased
 
 A run that a newer run of the same commit replaced no longer updates the comment on
-the pull request.
+the pull request. The README describes the first pull request that adds the gates, a
+pull request that adds another gate, and the settings of a repository with one
+maintainer.
 
 ## 1.0.0
 
