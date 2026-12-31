@@ -1,91 +1,231 @@
-# ci-skeleton
+# gha-gates
 
-A Python project with nothing in it but its CI: GitHub Actions workflows that
-merge pull requests through a merge queue and release from a version-bump
-commit. The repository is a template, and the place where changes to the
-workflows and to
-[gha-project-auto-release](https://github.com/refenv/gha-project-auto-release)
-are tried before projects adopt them.
+GitHub Actions for tests that are too slow or too expensive to run on every push.
+You choose which of them a pull request needs, and they run once, just before the
+pull request is merged.
 
-## How a change gets onto main
+A gate is a group of CI jobs that does not always run. You name it yourself. This
+repository has the gates `short`, `long`, `expensive` and `rare`. To select a gate,
+add the label `gate:<name>` to the pull request.
 
-A pull request runs the fast jobs: lint, the fast tests and a build. The long
-jobs, which stand in for tests on emulated or real hardware, do not run on the
-pull request. When a maintainer adds the pull request to the merge queue,
-GitHub makes a commit of main with the pull request rebased onto it, and runs
-`verify` on that commit: the fast jobs, and the long jobs that the pull
-request's `gate:` labels select. When the run passes, main is fast-forwarded to
-that commit. Each long job thereby runs once per change, on the tree that main
-gets, and a pull request is never rebased by hand to bring it up to date.
+## How to use gates on a pull request
 
-A group of jobs that passed on the same tree in an earlier run is skipped in
-the queue. Each job of a group that passes uploads an artifact named
-`passed-<group>-<tree>`, and `.github/ci/plan.py` looks for it. A pull request
-that is up to date with main and ran its long jobs, with `gate:now`, therefore
-passes the queue without running anything again. The tree is that of the
-commit the run checked out: GitHub runs a pull request's checks on the merge
-of the pull request into its base, not on its head.
+1. Open the pull request as a draft. No tests run on a draft.
+2. Mark it ready for review. The smoketest runs on every push from now on. Gate
+   labels are added for you, based on the files you changed.
+3. Add or remove gate labels if you need other tests. This does not start any
+   tests.
+4. Comment `/gates:now` if you want to run the selected gates immediately. They
+   run on the latest commit. After a new push, comment again to run them again.
+5. When the pull request is approved, add it to the merge queue. The selected gates
+   run on the result of merging it into main. If they pass, it is merged.
 
-A test that fails is run once more, alone, within the same job, by
-`.github/ci/pytest-retry.sh`. GitHub takes a pull request out of the queue
-when a required check fails, and re-running the failed job does not put it
-back, so the retry is what re-running a flaky job by hand would be. Each retried
-test is listed in the job summary and as a warning.
+If a job fails in the merge queue, the failed jobs run a second time. If they fail
+again, the pull request is removed from the queue and is not merged.
 
-`ci-result` is the one check that main's ruleset requires. It fails unless
-each job that `plan` set to run passed and each other job was skipped.
+If a gate has already passed on exactly the same code, the merge queue does not run
+it again.
 
-## Labels
+Only the author and people with write access can use `/gates:now`. The comment gets
+a rocket reaction when the tests start, or a confused reaction if they cannot start.
 
-| Label | Effect |
-| --- | --- |
-| `gate:long` | The pull request needs the long jobs; they run in the queue. |
-| `gate:now` | The jobs of the pull request's `gate:` labels also run on the pull request. |
-| `flake` | The long test fails on its first attempt in a job, to try the retry. |
+A comment on the pull request shows the result of each gate:
 
-Changing a label starts no run. A run on the `labeled` event would post a
-`ci-result` for the same commit and could replace a failed one. Push, or
-re-run the workflow, after changing a label.
+> **ci-result: success** at `e34af9ddf`, run attempt 1
+>
+> | Gate | Result |
+> | --- | --- |
+> | smoketest (always runs) | success |
+> | short | selected, runs in the merge queue |
+> | long | selected, runs in the merge queue |
+> | expensive | **not selected, but `pyproject.toml` changed** |
+> | rare | not selected |
+>
+> 0/4 gates passed: none. Waiting for the merge queue: short, long. **Labels
+> that may be missing: `gate:expensive`.**
 
-## Releasing
-
-A release is a pull request whose last commit has the subject
-`ver: bump to v<version>` and carries the new version in `pyproject.toml` and
-a section for it in `CHANGELOG.md`. The `ready` action of
-gha-project-auto-release checks the bump on the pull request, and fails when
-the branch is behind main. A release pull request runs every job, since the
-release takes its assets from that run.
-
-When the bump reaches main, `publish-release.yml` finds that run with the
-`check` action, attaches the distributions the run built and their SHA-256
-sums to a new GitHub Release, and tags it. Nothing is uploaded to PyPI; a
-maintainer does that by hand after the release.
-
-The `check` action releases only from a run of the pull request that tested
-the tree main now has, and `publish-release.yml` checks that the run it picks
-uploaded `passed-<group>-<tree>` for main's tree and every group. When main
-moves while the release pull request waits in the queue, `plan.py` fails the
-queue's run, the queue removes the pull request, and the branch is updated
-and queued again.
-
-## Settings
-
-The repository allows rebase merges only, and allows auto-merge: `gh pr merge`
-adds a pull request to the merge queue only when auto-merge is allowed, and
-fails otherwise. A ruleset on main requires:
-
-* the merge queue, merging by rebase, with one entry built and merged at a
-  time;
-* the status check `ci-result`;
-* a pull request, linear history, and no force-push or deletion.
-
-"Require branches to be up to date before merging" is off: the queue tests the
-commit that main gets, which is what that rule ensured.
+You can remove a label that was added for you. The comment then shows that the gate
+is not selected although its files changed, and the reviewer decides if that is
+acceptable. The comment also shows when a gate failed first and passed the second
+time.
 
 ## Using it in a project
 
-Copy `.github/workflows/` and `.github/ci/`, set `GROUPS` in
-`.github/ci/plan.py` to the project's groups, give each group a job that ends
-by uploading `passed-<group>-<tree>`, list the jobs in `ci-result`'s `needs`
-and in the `jobs` of `publish-release.yml`, and create the labels and the
-ruleset.
+### 1. List the gates in `.github/gates.yml`
+
+List the files that each gate tests. If a pull request changes one of them, the gate
+is selected. `*` matches within a directory, and `**` also matches subdirectories.
+Use an empty list, `[]`, for a gate that is only selected by hand.
+
+```yaml
+short:
+  - 'src/**'
+long:
+  - 'src/**'
+  - 'tests/long/**'
+expensive:
+  - 'pyproject.toml'
+rare: []
+```
+
+Create a label `gate:<name>` for each gate.
+
+### 2. Copy this file to `.github/workflows/gates.yml`
+
+Do not change it. It requires that your tests are in `.github/workflows/ci.yml`,
+in a workflow named `ci`.
+
+```yaml
+---
+name: gates
+
+# GitHub runs this file from main with a token that can write, also for a pull
+# request from a fork. Never check out or run the code of a pull request here.
+on:
+  pull_request_target:
+    types: [opened, ready_for_review, labeled, unlabeled]
+  issue_comment:
+    types: [created]
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  respond:
+    if: github.event_name != 'issue_comment' || startsWith(github.event.comment.body, '/gates:')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+    - uses: refenv/gha-gates/respond@v1
+```
+
+### 3. Connect the jobs in `.github/workflows/ci.yml`
+
+Add the job `plan` first and the job `ci-result` last. Your own jobs go between them.
+
+```yaml
+name: ci
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  merge_group:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+      tree: ${{ steps.plan.outputs.tree }}
+    steps:
+    - id: plan
+      uses: refenv/gha-gates/plan@v1
+
+  smoketest:
+    needs: plan
+    # runs-on and steps of the project
+
+  short:
+    needs: plan
+    if: fromJSON(needs.plan.outputs.run).short
+    # runs-on and steps of the project
+
+  # and in the same way for long, expensive and rare
+
+  ci-result:
+    name: ${{ github.event_name == 'merge_group' && 'verdict' || 'ci-result' }}
+    needs: [plan, smoketest, short, long, expensive, rare]
+    if: always() && github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+    - uses: refenv/gha-gates/verdict@v1
+      with:
+        needs: ${{ toJSON(needs) }}
+```
+
+Rules for your own jobs:
+
+* The job of a gate has the same id as the gate, and the `if` shown above. Do not
+  give it a `name`.
+* If a gate needs several jobs, use a matrix or call another workflow.
+* A job that is not a gate always runs, and must succeed.
+* List all jobs in `needs` of `ci-result`.
+
+Copy the `name` of `ci-result` exactly. The merge queue waits for a result named
+`ci-result`. In the queue, the action `verdict` reports that result, and waits for
+the second attempt before it reports a failure. The job must therefore have another
+name there.
+
+### 4. Change the settings of the repository
+
+All code must be reviewed before it reaches main. If someone pushes new code after
+the approval, the new code needs a new approval. The first four settings enforce
+this. Gate labels and `/gates:now` cannot change code or approve it.
+
+| Setting | Where | Value |
+| --- | --- | --- |
+| Required approvals | Rules, ruleset on main | 1 or more |
+| Dismiss stale approvals when new commits are pushed | Rules, ruleset on main | on |
+| Require approval of the most recent reviewable push | Rules, ruleset on main | on |
+| Require review from code owners | Rules, ruleset on main | on, with owners of `.github/` in `CODEOWNERS` |
+| Bypass list | Rules, ruleset on main | empty |
+| Block force pushes, restrict deletions | Rules, ruleset on main | on |
+| Require linear history | Rules, ruleset on main | on |
+| Require status checks to pass | Rules, ruleset on main | `ci-result`, with the source GitHub Actions |
+| Require branches to be up to date before merging | Rules, ruleset on main | off, as the merge queue tests the commit that main gets |
+| Require merge queue | Rules, ruleset on main | on: rebase, build concurrency 1, group size 1 |
+| Status check timeout of the merge queue | Rules, ruleset on main | longer than two runs of the slowest gate |
+| Allow auto-merge, allow rebase merging | General | on |
+| Event policy that allows `pull_request_target` | Actions, Policies | active, for `.github/workflows/gates.yml` only |
+
+A pull request can change the workflows that test it. Changes in `.github/` should
+therefore be reviewed by a code owner.
+
+The last setting is needed in public repositories. Without it, GitHub blocks the
+workflow `gates`, and its runs end with `startup_failure`. See
+[Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
+
+## Releases
+
+To release, open a pull request whose last commit is `ver: bump to v<version>`. All
+gates run on it, without labels. The release publishes the files that were built in
+that run.
+
+If main changes before the pull request is merged, the merge queue rejects it. Update
+the branch, wait for the tests, and add it to the queue again.
+
+This repository uses
+[gha-project-auto-release](https://github.com/refenv/gha-project-auto-release) to
+create the release. See `.github/workflows/publish-release.yml`. Each release also
+moves the tag `v1`, which other projects use.
+
+## This repository
+
+`gates.py` contains the code of the actions `plan`, `verdict` and `respond`. The
+repository tests them on itself, with an example Python project. The jobs of its
+gates only wait for some seconds. The gate `expensive` has several jobs. The gate
+`rare` is only selected by hand.
+
+Add the label `flake` to make the gate `long` fail the first time and pass the second
+time.

@@ -1,4 +1,4 @@
-from ci_skeleton import add
+from gha_gates import add
 
 
 def test_add():

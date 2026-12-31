@@ -1,0 +1,18 @@
+name: Gates, respond
+description: >-
+  Label pull requests, carry out '/gates:now', run a failed merge queue run once
+  more, and keep the comment with the result of each gate
+
+inputs:
+  token:
+    description: The token for the GitHub API
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+  - shell: bash
+    env:
+      GH_TOKEN: ${{ inputs.token }}
+    run: python3 "$GITHUB_ACTION_PATH/../gates.py" respond

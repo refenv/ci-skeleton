@@ -1,18 +1,10 @@
 ---
 name: publish-release
 
-# A push to main whose head commit is 'ver: bump to vX.Y.Z' tags main and
-# creates the GitHub Release, with the distributions that the 'verify' run of
-# the merged pull request built. That run ran every job, as it releases, so
-# neither main nor the tag runs the verification again. Any other push does
-# nothing here. Nothing is uploaded to PyPI, as an upload cannot be undone; a
-# maintainer uploads by hand after the release.
-#
-# The check action releases only when the pull request's head has the tree
-# that main now has. The ready action fails a release pull request that is
-# behind main, and plan.py fails its merge queue run when main moved past it
-# after its last run, so the queue removes the pull request rather than
-# merging a bump that this workflow cannot release.
+# When a pull request that bumps the version reaches main, tag main and create
+# the GitHub Release, with the distributions that the pull request's 'ci'
+# run built. That run tested every gate on the tree that main now has. Nothing
+# is uploaded to PyPI, as an upload cannot be undone.
 on:
   push:
     branches: [main]
@@ -42,39 +34,32 @@ jobs:
     steps:
     - uses: actions/checkout@v6
 
-    - name: Find the 'verify' run of the merged pull request on this tree
+    - name: Find the 'ci' run of the merged pull request on this tree
       id: check
       uses: refenv/gha-project-auto-release/check@v1
       with:
         version-file: pyproject.toml
         version-pattern: '^version = "([^"]+)"$'
-        workflows: verify.yml
+        workflows: ci.yml
         jobs: |
-          verify.yml: ci-result
-          verify.yml: fast
-          verify.yml: long
+          ci.yml: ci-result
 
-    # check@v1 picks the latest successful run on the pull request's head; a
-    # run of another pull request with the same head, against another base,
-    # tested another tree
-    - name: Check that the run tested main's tree with every group
+    # check@v1 picks the latest successful run on the pull request's head. The
+    # same head against another base tests another tree.
+    - name: Check that the run tested the tree of main
       env:
-        RUN: ${{ fromJSON(steps.check.outputs.runs || '{}')['verify.yml'] }}
+        RUN: ${{ fromJSON(steps.check.outputs.runs || '{}')['ci.yml'] }}
       run: |
         tree=$(git rev-parse 'HEAD^{tree}')
         names=$(gh api --paginate "repos/$REPO/actions/runs/$RUN/artifacts" --jq '.artifacts[].name')
-        status=0
-        for group in fast long; do
-          if ! grep -qx "passed-$group-$tree" <<< "$names"; then
-            echo "::error::run $RUN did not pass $group on main's tree $tree"
-            status=1
-          fi
-        done
-        exit $status
+        if ! grep -qx "passed-$tree" <<< "$names"; then
+          echo "::error::run $RUN did not test the tree of main, $tree"
+          exit 1
+        fi
 
     - name: Collect the distributions from the pull request's run
       env:
-        RUN: ${{ fromJSON(steps.check.outputs.runs || '{}')['verify.yml'] }}
+        RUN: ${{ fromJSON(steps.check.outputs.runs || '{}')['ci.yml'] }}
       run: |
         gh run download "$RUN" --repo "$REPO" --name dist --dir assets
         (cd assets && for file in *; do sha256sum "$file" > "$file.sha256sum"; done)
@@ -86,3 +71,5 @@ jobs:
         version: ${{ steps.check.outputs.version }}
         notes-file: ${{ steps.check.outputs.notes-file }}
         assets: assets/*
+        # Move the tag v1, which projects refer to
+        major-tag: 'true'
