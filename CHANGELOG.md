@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.0
 
 The actions `plan`, `verdict` and `respond` replace the scripts that projects
 copied. A project lists its gates in `.github/gates.yml`, and copies one workflow
