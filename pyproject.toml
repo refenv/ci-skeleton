@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gha-gates"
-version = "1.0.0"
+version = "1.0.1"
 description = "The project that the gates of this repository run on"
 license = "BSD-3-Clause"
 requires-python = ">=3.10"
