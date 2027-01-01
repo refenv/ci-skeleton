@@ -1,11 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.0.1
 
-A run that a newer run of the same commit replaced no longer updates the comment on
-the pull request. The README describes the first pull request that adds the gates, a
-pull request that adds another gate, and the settings of a repository with one
-maintainer.
+An older CI run no longer overwrites the comment on a pull request after a newer
+run of the same commit has started. The README describes the first pull request
+that adds the gates, a pull request that adds another gate, and the settings of a
+repository with one maintainer.
 
 ## 1.0.0
 
