@@ -261,8 +261,10 @@ def plan() -> None:
     if event == "pull_request":
         pull = payload["pull_request"]
         pr, head = str(pull["number"]), pull["head"]["sha"]
-        message = get(f"repos/{repo}/git/commits/{head}")["message"]
-        release = message.startswith(BUMP)
+        # A rebase merge drops the merge commits that 'Update branch' adds
+        commits = every(f"repos/{repo}/pulls/{pr}/commits")
+        own = [c["commit"]["message"] for c in commits if len(c["parents"]) == 1]
+        release = bool(own) and own[-1].startswith(BUMP)
         have = labels(repo, pr)
         if int(env["GITHUB_RUN_ATTEMPT"]) > 1:
             now = asked_now(repo, pr, pull["user"]["login"], env["GITHUB_RUN_ID"])

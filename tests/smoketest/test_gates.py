@@ -22,6 +22,10 @@ CONFIG = "emulated:\n  - 'src/**'\nrdma:\n  - '**/*rdma*'\n"
 REPO = "repos/o/r"
 
 
+def commit(message, parents=1):
+    return {"commit": {"message": message}, "parents": [{"sha": SHA}] * parents}
+
+
 class GitHub:
     """Answers GET requests by the start of their path, and keeps the others"""
 
@@ -33,6 +37,7 @@ class GitHub:
             f"{REPO}/issues/7/labels": [],
             f"{REPO}/issues/7/comments": [],
             f"{REPO}/pulls/7/files": [],
+            f"{REPO}/pulls/7/commits": [commit("feat: x")],
             f"{REPO}/pulls/7": {"draft": False, "state": "open", "head": {"sha": SHA}},
             f"{REPO}/pulls?state=open": [{"number": 7, "head": {"sha": SHA}}],
             f"{REPO}/actions/artifacts?": {"artifacts": []},
@@ -261,10 +266,25 @@ def test_the_queue_skips_a_gate_only_on_the_word_of_its_own_runs(
     assert chosen(outputs) == ({"emulated"} if skipped else {"emulated", "rdma"})
 
 
-def test_a_release_runs_every_gate_on_the_pull_request(github, act):
-    github.answers[f"{REPO}/git/commits/"]["message"] = "ver: bump to v1.0.0"
+BUMPED = commit("ver: bump to v1.0.0")
+UPDATED = commit("Merge branch 'main' into topic", parents=2)
+
+
+@pytest.mark.parametrize(
+    "commits, release",
+    [
+        ([commit("feat: x"), BUMPED], True),
+        ([BUMPED, UPDATED], True),
+        ([BUMPED, UPDATED, UPDATED], True),
+        ([BUMPED, commit("feat: x")], False),
+        ([commit("feat: x"), UPDATED], False),
+    ],
+)
+def test_a_release_runs_every_gate_on_the_pull_request(github, act, commits, release):
+    github.answers[f"{REPO}/pulls/7/commits"] = commits
     _, outputs = act("plan", *ON_PULL)
-    assert chosen(outputs) == {"emulated", "rdma"}
+    assert chosen(outputs) == ({"emulated", "rdma"} if release else set())
+    assert outputs["release"] == json.dumps(release)
 
 
 @pytest.mark.parametrize(
