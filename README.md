@@ -20,6 +20,9 @@ add the label `gate:<name>` to the pull request.
 5. When the pull request is approved, add it to the merge queue. The selected gates
    run on the result of merging it into main. If they pass, it is merged.
 
+If the repository has no merge queue, the last step is different. See
+[Without a merge queue](#without-a-merge-queue).
+
 If a job fails in the merge queue, the failed jobs run a second time. If they fail
 again, the pull request is removed from the queue and is not merged.
 
@@ -221,6 +224,34 @@ therefore be reviewed by a code owner.
 The last setting is needed in public repositories. Without it, GitHub blocks the
 workflow `gates`, and its runs end with `startup_failure`. See
 [Securely using pull_request_target](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target).
+
+### Without a merge queue
+
+GitHub offers merge queues for public repositories only if an organization owns them. In
+a repository without a merge queue, the selected gates run on the pull request:
+
+1. Every push runs the smoketest. If a gate is selected, `ci-result` fails until the
+   gate has passed. The comment says "waiting for the selected gates".
+2. When the pull request is approved, comment `/gates:now`. If the selected gates pass,
+   `ci-result` passes and the pull request can be merged.
+3. If main has changed, update the branch and comment `/gates:now` again. The gates have
+   to pass on the code that main gets.
+
+If a gate label is added or removed, `ci-result` is evaluated again.
+
+Use the same two workflow files. The actions read the rules of the default branch, and
+work in this way if the rules contain no merge queue. They find a merge queue only if it
+is set in a ruleset, and not in a classic branch protection rule. Change the settings
+above as follows:
+
+| Setting | Where | Value |
+| --- | --- | --- |
+| Require branches to be up to date before merging | Rules, ruleset on main | on. Without it, main can get code that no gate has tested |
+| Require merge queue, and its status check timeout | Rules, ruleset on main | not available |
+| Allow rebase merging | General | on, and the other merge methods off |
+
+Without a merge queue, a failed job does not run a second time automatically. Select
+"Re-run failed jobs" on the run in the Actions tab.
 
 ## Releases
 
