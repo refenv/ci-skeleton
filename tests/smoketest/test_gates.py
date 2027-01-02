@@ -38,7 +38,9 @@ class GitHub:
             f"{REPO}/actions/artifacts?": {"artifacts": []},
             f"{REPO}/actions/runs/5": self.run(),
             f"{REPO}/actions/workflows/ci.yml/runs": {"workflow_runs": [self.run()]},
+            f"{REPO}/actions/runs/5/artifacts": {"artifacts": []},
             f"{REPO}/git/matching-refs/heads/": [{"ref": QUEUE}],
+            f"{REPO}/rules/branches/main": [{"type": "merge_queue"}],
         }
 
     @staticmethod
@@ -56,10 +58,20 @@ class GitHub:
             **changes,
         }
 
+    def no_queue(self):
+        self.answers[f"{REPO}/rules/branches/main"] = [
+            {"type": "required_status_checks"}
+        ]
+
     def jobs(self, attempt=1, **results):
         self.answers[f"{REPO}/actions/runs/5/attempts/{attempt}/jobs"] = {
             "jobs": [
-                {"name": name.replace("_", "-"), "conclusion": result}
+                {
+                    "id": 8,
+                    "name": name.replace("_", "-"),
+                    "conclusion": result,
+                    "started_at": "2026-12-31T10:10:00Z",
+                }
                 for name, result in results.items()
             ]
         }
@@ -73,9 +85,10 @@ class GitHub:
         self.answers[f"{REPO}/actions/artifacts/9/zip"] = content.getvalue()
         run = {"head_branch": branch, "head_sha": head}
         run |= {"repository_id": 1, "head_repository_id": 2 if fork else 1}
-        self.answers[f"{REPO}/actions/artifacts?"] = {
-            "artifacts": [{"id": 9, "expired": False, "workflow_run": run}]
-        }
+        artifact = {"id": 9, "expired": False, "workflow_run": run}
+        artifact["name"] = "passed-tree"
+        for path in ("artifacts?", "runs/5/artifacts"):
+            self.answers[f"{REPO}/actions/{path}"] = {"artifacts": [artifact]}
 
     def comment(self, body, login="author", at="2026-12-31T10:05:00Z"):
         self.answers[f"{REPO}/issues/7/comments"].append(
@@ -118,6 +131,7 @@ def act(monkeypatch, tmp_path):
     def run(name, event, payload, attempt=1, needs=None):
         for file in ("event", "output", "summary"):
             (tmp_path / file).write_text("")
+        payload = {**payload, "repository": {"default_branch": "main"}}
         (tmp_path / "event").write_text(json.dumps(payload))
         env = {
             "GITHUB_REPOSITORY": "o/r",
@@ -495,6 +509,147 @@ def test_a_run_that_cannot_be_run_again_fails_the_status(github, act, monkeypatc
     run = github.run(event="merge_group", head_branch=QUEUE, conclusion="failure")
     assert act("respond", "workflow_run", {"workflow_run": run})[0] == 1
     assert "state=failure" in github.sent[0]
+
+
+# Without a merge queue
+
+
+def waiting():
+    """The needs of a run in which no gate ran"""
+
+    given = needs(emulated="skipped")
+    given["plan"]["outputs"]["run"] = json.dumps({"emulated": False, "rdma": False})
+    return given
+
+
+@pytest.mark.parametrize(
+    "have, record, code",
+    [
+        ([], None, 0),
+        (["gate:rdma"], None, 1),
+        (["gate:rdma"], ["rdma"], 0),
+        (["gate:rdma", "gate:emulated"], ["rdma"], 1),
+        (["gate:unknown"], None, 0),
+    ],
+)
+def test_without_a_queue_the_run_fails_until_the_selected_gates_passed(
+    github, act, have, record, code
+):
+    github.label(*have)
+    if record:
+        github.record(record)
+    assert act("verdict", *ON_PULL, needs=waiting())[0] == 0
+    github.no_queue()
+    assert act("verdict", *ON_PULL, needs=waiting())[0] == code
+
+
+def test_without_a_queue_a_record_of_another_commit_does_not_count(github, act):
+    github.no_queue()
+    github.label("gate:rdma")
+    github.record(["rdma"], head="other")
+    assert act("verdict", *ON_PULL, needs=waiting())[0] == 1
+
+
+def test_without_a_queue_a_later_attempt_keeps_what_passed_before(
+    github, act, tmp_path
+):
+    github.no_queue()
+    github.record(["rdma"])
+    act("verdict", *ON_PULL, needs=needs())
+    recorded = json.loads((tmp_path / "passed.json").read_text())
+    assert recorded == {"passed": ["emulated", "rdma"], "complete": True}
+
+
+def test_without_a_queue_the_command_skips_a_gate_that_passed(github, act):
+    github.no_queue()
+    github.label("gate:emulated", "gate:rdma")
+    github.record(["rdma"])
+    github.comment("/gates:now")
+    _, outputs = act("plan", *ON_PULL, attempt=2)
+    assert chosen(outputs) == {"emulated"}
+
+
+@pytest.mark.parametrize(
+    "changes, path",
+    [
+        ({}, "actions/jobs/8/rerun"),
+        ({"conclusion": "failure"}, "actions/jobs/8/rerun"),
+        ({"conclusion": "cancelled"}, "actions/runs/5/rerun"),
+        ({"status": "in_progress"}, "actions/runs/5/rerun"),
+    ],
+)
+def test_without_a_queue_the_command_keeps_the_record_of_a_completed_run(
+    github, act, changes, path
+):
+    github.no_queue()
+    github.jobs(plan="success", ci_result="failure")
+    run = github.run(**changes)
+    github.answers[f"{REPO}/actions/workflows/ci.yml/runs"] = {"workflow_runs": [run]}
+    github.answers[f"{REPO}/actions/runs/5"] = run
+    assert act("respond", *ask())[0] == 0
+    assert path in [sent for sent, *_ in github.sent]
+
+
+@pytest.mark.parametrize("name", ["plan", "verdict"])
+def test_unknown_rules_fail_the_run(github, act, name):
+    del github.answers[f"{REPO}/rules/branches/main"]
+    assert act(name, *ON_PULL, needs=waiting())[0] == 1
+
+
+@pytest.mark.parametrize(
+    "at, name, status, again",
+    [
+        ("2026-12-31T10:11:00Z", "gate:rdma", "completed", True),
+        ("2026-12-31T10:09:00Z", "gate:rdma", "completed", False),
+        ("2026-12-31T10:11:00Z", "bug", "completed", False),
+        ("2026-12-31T10:11:00Z", "gate:rdma", "in_progress", False),
+    ],
+)
+@pytest.mark.parametrize("event", ["labeled", "opened", "completed"])
+def test_without_a_queue_a_changed_label_runs_the_last_job_again(
+    github, act, at, name, status, again, event
+):
+    github.no_queue()
+    github.jobs(plan="success", rdma="skipped", ci_result="success")
+    run = github.run(status=status)
+    github.answers[f"{REPO}/actions/workflows/ci.yml/runs"] = {"workflow_runs": [run]}
+    github.answers[f"{REPO}/issues/7/events"] = [
+        {"event": "labeled", "label": {"name": name}, "created_at": at},
+        {"event": "closed", "created_at": "2026-12-31T11:00:00Z"},
+    ]
+    if event == "completed":
+        act("respond", "workflow_run", {"workflow_run": run})
+    else:
+        label = {"name": "gate:rdma"}
+        payload = {"action": event, "pull_request": PULL, "label": label}
+        act("respond", "pull_request_target", payload)
+    rerun = [path for path, *_ in github.sent if path.endswith("/rerun")]
+    assert rerun == (["actions/jobs/8/rerun"] if again else [])
+
+
+@pytest.mark.parametrize(
+    "record, smoketest, head, row",
+    [
+        (None, "success", "waiting for the selected gates", "selected, runs after"),
+        (None, "failure", "failure", "selected, runs after"),
+        (["rdma"], "success", "success", "passed earlier on the same tree"),
+    ],
+)
+def test_without_a_queue_the_comment_tells_how_to_run_the_gates(
+    github, act, record, smoketest, head, row
+):
+    github.no_queue()
+    github.answers[f"{REPO}/issues/7/events"] = []
+    github.label("gate:rdma")
+    if record:
+        github.record(record)
+    result = "success" if head == "success" else "failure"
+    github.jobs(plan="success", smoketest=smoketest, rdma="skipped", ci_result=result)
+    act("respond", "workflow_run", {"workflow_run": github.run()})
+    body = github.sent[0][1]
+    assert f"**ci-result: {head}**" in body
+    assert f"| rdma | {row}" in body
+    assert "merge queue" not in body
 
 
 # The README

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+The gates work in repositories without a merge queue. In such a repository, `ci-result`
+of a pull request fails until the selected gates have passed on the pull request. Before,
+`ci-result` passed when a selected gate had not run.
+
 ## 1.0.1
 
 An older CI run no longer overwrites the comment on a pull request after a newer
